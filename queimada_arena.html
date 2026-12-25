@@ -524,6 +524,15 @@
           <div class="energy-fill" id="energyFill"></div>
         </div>
       </div>
+      <div class="energy-wrap" id="chargeWrap" style="width: 120px; display: none;">
+        <div class="energy-head">
+          <span>Força</span>
+          <span id="chargeText">0%</span>
+        </div>
+        <div class="energy-bar">
+          <div class="energy-fill" id="chargeFill" style="background: linear-gradient(90deg, #ffd54f, #ff3b5c); width: 0%;"></div>
+        </div>
+      </div>
       <div class="state-badge" id="playerStateBadge">PRONTO</div>
     </div>
 
@@ -753,6 +762,7 @@
       this.mouseY = CENTER_Y;
       this.mouseDownLeft = false;
       this.justPressedThrow = false;
+      this.justReleasedThrow = false;
       this.justPressedCatch = false;
       this.justPressedDodge = false;
       this.justPressedPause = false;
@@ -793,7 +803,10 @@
       });
 
       window.addEventListener('mouseup', e => {
-        if (e.button === 0) this.mouseDownLeft = false;
+        if (e.button === 0) {
+          if (this.mouseDownLeft) this.justReleasedThrow = true;
+          this.mouseDownLeft = false;
+        }
       });
 
       canvas.addEventListener('contextmenu', e => e.preventDefault());
@@ -813,11 +826,14 @@
     consumeActions() {
       const res = {
         throw: this.justPressedThrow,
+        releaseThrow: this.justReleasedThrow,
+        holdThrow: this.mouseDownLeft,
         catch: this.justPressedCatch,
         dodge: this.justPressedDodge,
         pause: this.justPressedPause
       };
       this.justPressedThrow = false;
+      this.justReleasedThrow = false;
       this.justPressedCatch = false;
       this.justPressedDodge = false;
       this.justPressedPause = false;
@@ -1111,7 +1127,7 @@
       }
 
       // Trail
-      if (spd > 210) {
+      if (spd > 260) {
         this.trail.push({ x: this.x, y: this.y, z: this.z });
         if (this.trail.length > 14) this.trail.shift();
       } else if (this.trail.length > 0) {
@@ -1219,12 +1235,14 @@
       this.catchTimer = 0;
       this.catchCooldown = 0;
 
-      // 6-phase Throw Animation
+      // Charge & 6-phase Throw Animation
+      this.isCharging = false;
+      this.chargePower = 0; // 0..1
       this.throwTimer = 0;
-      this.throwDuration = 0.34;
+      this.throwDuration = 0.30;
       this.throwDirX = 1;
       this.throwDirY = 0;
-      this.throwSpeed = 760;
+      this.throwSpeed = 1050;
       this.throwReleased = false;
 
       // Elimination animation
@@ -1252,6 +1270,7 @@
       if (this.dodgeTimer > 0) return 'ESQUIVANDO';
       if (this.catchTimer > 0) return 'CAPTURANDO';
       if (this.throwTimer > 0) return 'ARREMESSANDO';
+      if (this.isCharging) return `MIRANDO ${Math.round(this.chargePower * 100)}%`;
       if (this.hasBall) return 'COM A BOLA';
       return 'PRONTO';
     }
@@ -1348,9 +1367,10 @@
         this.celebratePhase += dt * 9;
       }
 
-      // Regenerate energy
+      // Regenerate energy (slower while charging throw)
       if (this.dodgeTimer <= 0) {
-        this.energy = Math.min(100, this.energy + dt * 22);
+        const regenRate = this.isCharging ? 5 : 22;
+        this.energy = Math.min(100, this.energy + dt * regenRate);
       }
 
       if (this.dodgeCooldown > 0) this.dodgeCooldown -= dt;
@@ -1644,7 +1664,7 @@
           const leadTime = (1 - p.accuracy) * 0.05 + p.accuracy * 0.26;
           const targetX = player.x + player.vx * leadTime + (Math.random() - 0.5) * (1 - p.accuracy) * 140;
           const targetY = player.y + player.vy * leadTime + (Math.random() - 0.5) * (1 - p.accuracy) * 140;
-          cpu.startThrow(targetX - cpu.x, targetY - cpu.y, 700 + Math.random() * 140);
+          cpu.startThrow(targetX - cpu.x, targetY - cpu.y, 920 + Math.random() * 180);
           cpu.aiThrowDelay = p.throwCooldown + Math.random() * 0.5;
         }
         return;
@@ -1868,20 +1888,38 @@
       // Draw pre-rendered court
       ctx.drawImage(this.courtCanvas, 0, 0);
 
-      // Aim line for human holding the ball
+      // Aim line & power gauge for human holding the ball
       if (game.state === 'PLAYING' && game.human.alive && game.human.hasBall) {
-        const dx = input.mouseX - game.human.x;
-        const dy = input.mouseY - game.human.y;
+        const p = game.human;
+        const dx = input.mouseX - p.x;
+        const dy = input.mouseY - p.y;
         const ang = Math.atan2(dy, dx);
+        const power = p.isCharging ? p.chargePower : 0.15;
+        const lineLen = 190 + power * 290;
+        const lineColor = power > 0.72
+          ? 'rgba(255, 59, 92, 0.85)'
+          : power > 0.38
+            ? 'rgba(255, 213, 79, 0.8)'
+            : 'rgba(0, 229, 255, 0.55)';
+
         ctx.save();
-        ctx.strokeStyle = 'rgba(0, 229, 255, 0.45)';
-        ctx.lineWidth = 2.5;
-        ctx.setLineDash([10, 8]);
+        ctx.strokeStyle = lineColor;
+        ctx.lineWidth = 2.5 + power * 4.5;
+        ctx.setLineDash([12, 7]);
         ctx.beginPath();
-        ctx.moveTo(game.human.x + Math.cos(ang) * 28, game.human.y + Math.sin(ang) * 28);
-        ctx.lineTo(game.human.x + Math.cos(ang) * 240, game.human.y + Math.sin(ang) * 240);
+        ctx.moveTo(p.x + Math.cos(ang) * 28, p.y + Math.sin(ang) * 28);
+        ctx.lineTo(p.x + Math.cos(ang) * lineLen, p.y + Math.sin(ang) * lineLen);
         ctx.stroke();
         ctx.setLineDash([]);
+
+        if (p.isCharging) {
+          // Radial charge arc around player
+          ctx.strokeStyle = lineColor;
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.radius + 15, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * power);
+          ctx.stroke();
+        }
         ctx.restore();
       }
 
@@ -1919,6 +1957,9 @@
       this.energyFill = document.getElementById('energyFill');
       this.energyText = document.getElementById('energyText');
       this.playerStateBadge = document.getElementById('playerStateBadge');
+      this.chargeWrap = document.getElementById('chargeWrap');
+      this.chargeFill = document.getElementById('chargeFill');
+      this.chargeText = document.getElementById('chargeText');
       this.possessionText = document.getElementById('possessionText');
 
       this.btnSoundHud = document.getElementById('btnSoundHud');
@@ -1990,6 +2031,14 @@
       this.energyText.textContent = `${e}%`;
 
       this.playerStateBadge.textContent = game.human.getStateLabel();
+      if (game.human.isCharging && game.human.hasBall) {
+        this.chargeWrap.style.display = 'block';
+        const pct = Math.round(game.human.chargePower * 100);
+        this.chargeFill.style.width = `${pct}%`;
+        this.chargeText.textContent = `${pct}%`;
+      } else {
+        this.chargeWrap.style.display = 'none';
+      }
 
       if (game.ball.state === 'HELD' && game.ball.owner) {
         this.possessionText.textContent = game.ball.owner.team === 'blue' ? 'TIME AZUL' : 'TIME VERMELHO';
@@ -2178,8 +2227,41 @@
       if (actions.catch) {
         p.startCatch();
       }
-      if (actions.throw && p.hasBall) {
-        p.startThrow(this.input.mouseX - p.x, this.input.mouseY - p.y, 820);
+      const MIN_THROW_SPEED = 660;
+      const MAX_THROW_SPEED = 1420;
+      const MIN_VIGOR_COST = 8;
+      const MAX_VIGOR_COST = 42;
+
+      if (!p.hasBall) {
+        p.isCharging = false;
+        p.chargePower = 0;
+      } else {
+        if (actions.throw && p.throwTimer <= 0 && p.energy >= MIN_VIGOR_COST) {
+          p.isCharging = true;
+          p.chargePower = 0.12;
+        }
+
+        if (p.isCharging) {
+          if (actions.holdThrow) {
+            // Charge up to max allowed by remaining energy
+            const maxAllowedPower = clamp((p.energy - MIN_VIGOR_COST) / (MAX_VIGOR_COST - MIN_VIGOR_COST), 0.12, 1);
+            p.chargePower = clamp(p.chargePower + dt * 1.15, 0.12, Math.max(0.12, maxAllowedPower));
+          }
+
+          if (actions.releaseThrow || !actions.holdThrow) {
+            const power = clamp(p.chargePower, 0, 1);
+            const vigorCost = lerp(MIN_VIGOR_COST, MAX_VIGOR_COST, power);
+            if (p.energy >= MIN_VIGOR_COST) {
+              const actualCost = Math.min(p.energy, vigorCost);
+              const effectivePower = clamp((actualCost - MIN_VIGOR_COST) / (MAX_VIGOR_COST - MIN_VIGOR_COST), 0, 1);
+              const speed = lerp(MIN_THROW_SPEED, MAX_THROW_SPEED, effectivePower);
+              p.energy = Math.max(0, p.energy - actualCost);
+              p.startThrow(this.input.mouseX - p.x, this.input.mouseY - p.y, speed);
+            }
+            p.isCharging = false;
+            p.chargePower = 0;
+          }
+        }
       }
     }
 
